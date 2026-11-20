@@ -1,6 +1,13 @@
 import { jsPDF } from 'jspdf';
-import QRCode from 'qrcode';
-import { A4Template } from './templates/a4-templates';
+import { A4Template, FontChoice } from './templates/a4-templates';
+import {
+  QREyeStyle,
+  QRDotStyle,
+  renderCustomQRToContext,
+  generateCustomQRCanvas,
+  drawRoundedRectPath,
+  drawDiamondStar,
+} from './custom-qr-engine';
 
 export interface A4PosterData {
   documentTitle: string;
@@ -11,34 +18,52 @@ export interface A4PosterData {
   customTitle?: string;
   customSubtitle?: string;
   badgeText?: string;
-  // Memorial / Event fields
+  // Person / Subject & Dates
   personName?: string;
-  sunriseDate?: string; // Birth
-  sunsetDate?: string;  // Resting
+  sunriseDate?: string;
+  sunsetDate?: string;
+  dateFormat?: 'two-lines' | 'single-line';
+  // Notice / Warning (Mandatory prominent red notice)
+  noticeText?: string;
+  noticeColor?: string;
+  showNotice?: boolean;
+  // Bottom Scripture / Note
   bottomNote?: string;
+  showBottomNote?: boolean;
   // Sizing & Positioning Controls
-  titleFontSize?: number; // 48 - 110 (default 82)
-  qrSize?: number;        // 800 - 1650 (default 1360 without photo, 1120 with photo)
-  qrCardOffsetY?: number; // -250 to +250 (default 0)
+  titleFontSize?: number; // 80 - 140 (default 118)
+  qrSize?: number;        // 1400 - 2200 (default 2100!)
+  qrCardOffsetY?: number; // -150 to +150 (default 0)
   photoSize?: number;     // 240 - 650 (default 460)
   showBadge?: boolean;
-  showPhoto?: boolean;
   showSunriseSunset?: boolean;
-  showBottomNote?: boolean;
-  // Photo
+  // Photo & Center Logo
   photoUrl?: string | null;
-  photoShape?: 'circle' | 'arch' | 'rounded' | 'none';
-  // Custom Background & Transparency
+  photoShape?: 'rounded' | 'circle' | 'arch' | 'none';
+  showPhotoInQR?: boolean;
+  centerLogoUrl?: string | null;
+  qrLogoSize?: number; // 0.18 - 0.32 (default 0.26)
+  centerPhotoShape?: 'rounded' | 'circle' | 'diamond' | 'shield';
+  // Custom QR Styling
+  qrEyeStyle?: QREyeStyle;
+  qrDotStyle?: QRDotStyle;
+  customQrColor?: string;
+  customEyeColor?: string;
+  // Typography
+  fontFamily?: FontChoice;
+  // Name Banner Styling
+  bannerBg?: string;
+  bannerBorder?: string;
+  bannerTextColor?: string;
+  bannerStyle?: 'pill' | 'slab-shadow' | 'bordered' | 'minimal';
+  // Custom Background
   customBgUrl?: string | null;
   customBgOpacity?: number; // 0.1 to 1.0 (default 0.6)
-  // QR image data url
-  qrDataUrl?: string;
-  centerLogoUrl?: string | null;
-  qrLogoSize?: number;
-  customQrColor?: string;
   // Hosting notice (mandated for non-pro)
   showHostingNotice?: boolean;
   isProUser?: boolean;
+  // Pre-rendered canvas / data URL fallback (optional)
+  qrDataUrl?: string;
 }
 
 // 300 DPI A4 Dimensions (210mm x 297mm @ 300 DPI)
@@ -46,88 +71,243 @@ export const A4_WIDTH = 2480;
 export const A4_HEIGHT = 3508;
 
 /**
- * Generates an ultra-crisp, 100% reliable QR code canvas with center logo and high error correction (H)
+ * Ensures Google Fonts are 100% loaded and parsed before rasterizing onto canvas.
+ * Prevents canvas from falling back to generic system Arial / Times.
  */
-export async function generateReliableQRCanvas(
-  url: string,
-  color: string,
-  logoUrl?: string | null,
-  logoSizePercent: number = 0.28
-): Promise<HTMLCanvasElement> {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1500;
-  canvas.height = 1500;
-
-  // Render high-res vector QR with Level H (30% error correction)
-  await QRCode.toCanvas(canvas, url, {
-    width: 1500,
-    margin: 3,
-    errorCorrectionLevel: 'H',
-    color: {
-      dark: color || '#0f172a',
-      light: '#ffffff',
-    },
-  });
-
-  // Draw Center Logo if provided
-  if (logoUrl) {
+export async function ensureFontsLoaded(): Promise<void> {
+  if (typeof document !== 'undefined' && document.fonts) {
     try {
-      const logoImg = await loadImage(logoUrl);
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        const logoBoxSize = Math.round(1500 * (logoSizePercent || 0.28));
-        const logoBoxX = (1500 - logoBoxSize) / 2;
-        const logoBoxY = (1500 - logoBoxSize) / 2;
-
-        // White background pill/square with border for contrast
-        ctx.save();
-        ctx.beginPath();
-        drawRoundedRect(ctx, logoBoxX, logoBoxY, logoBoxSize, logoBoxSize, Math.round(logoBoxSize * 0.22));
-        ctx.fillStyle = '#ffffff';
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.18)';
-        ctx.shadowBlur = 24;
-        ctx.fill();
-
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.1)';
-        ctx.lineWidth = 6;
-        ctx.stroke();
-
-        // Clip and draw logo image
-        ctx.clip();
-        const padding = Math.round(logoBoxSize * 0.08);
-        ctx.drawImage(
-          logoImg,
-          logoBoxX + padding,
-          logoBoxY + padding,
-          logoBoxSize - padding * 2,
-          logoBoxSize - padding * 2
-        );
-        ctx.restore();
-      }
-    } catch (err) {
-      console.warn('Failed to draw logo on QR code, continuing with clean QR:', err);
+      await document.fonts.ready;
+      await Promise.allSettled([
+        document.fonts.load('900 110px "Fredericka the Great"'),
+        document.fonts.load('900 110px "Cinzel Decorative"'),
+        document.fonts.load('900 110px "Rye"'),
+        document.fonts.load('900 110px "Abril Fatface"'),
+        document.fonts.load('900 110px "Alfa Slab One"'),
+        document.fonts.load('900 110px "Roboto Slab"'),
+        document.fonts.load('900 110px "Cinzel"'),
+        document.fonts.load('900 110px "Playfair Display"'),
+        document.fonts.load('900 110px "Cormorant Garamond"'),
+        document.fonts.load('900 110px "Montserrat"'),
+      ]);
+    } catch (e) {
+      console.warn('Font preload warning:', e);
     }
   }
-
-  return canvas;
 }
 
 /**
- * Renders the entire A4 poster onto a 2480x3508 canvas at 300 DPI with balanced proportions
+ * Loads an image with CORS handling and graceful error recovery
+ */
+export function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    if (!src) {
+      reject(new Error('Empty image src'));
+      return;
+    }
+    const img = new Image();
+    if (!src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => resolve(img);
+    img.onerror = (e) => reject(e);
+    img.src = src;
+  });
+}
+
+/**
+ * Returns distinct canvas font string based on font choice and size
+ */
+export function getCanvasFont(fontChoice: FontChoice, size: number, weight: string = '900'): string {
+  switch (fontChoice) {
+    case 'tribal-ornate':
+      // Fredericka the Great: Bespoke decorative patterned glyphs matching user's Image 1!
+      return `${weight} ${size}px "Fredericka the Great", "Cinzel Decorative", serif`;
+    case 'western-slab':
+      // Rye: Distinctive decorative Western slab display
+      return `${weight} ${size}px "Rye", "Roboto Slab", serif`;
+    case 'cinzel-ornate':
+      // Cinzel Decorative: Regal Roman with ornate capital flourishes
+      return `${weight} ${size}px "Cinzel Decorative", "Cinzel", serif`;
+    case 'abril-fatface':
+      // Abril Fatface: Ultra-luxury editorial curves
+      return `${weight} ${size}px "Abril Fatface", "Playfair Display", serif`;
+    case 'alfa-slab':
+      // Alfa Slab One: Massive punchy modern slab
+      return `${weight} ${size}px "Alfa Slab One", "Roboto Slab", serif`;
+    case 'serif-slab':
+      // Roboto Slab: User's name banner slab serif
+      return `${weight} ${size}px "Roboto Slab", "Rockwell", Georgia, serif`;
+    case 'serif-display':
+      // Cinzel & Playfair: Classical Roman prestige
+      return `${weight} ${size}px "Cinzel", "Playfair Display", Georgia, serif`;
+    case 'garamond':
+      // Cormorant Garamond: Traditional cathedral serif
+      return `${weight} ${size}px "Cormorant Garamond", Georgia, serif`;
+    case 'sans-black':
+      // Montserrat: Heavy geometric black sans
+      return `${weight} ${size}px "Montserrat", -apple-system, sans-serif`;
+    case 'sans-clean':
+      return `${weight} ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+    case 'mono':
+      return `${weight} ${size}px "SF Mono", Consolas, monospace`;
+    default:
+      return `${weight} ${size}px "Fredericka the Great", "Roboto Slab", serif`;
+  }
+}
+
+/**
+ * Draws celestial radiant sunburst rays behind the QR code (divine halo effect)
+ */
+function drawCelestialSunburst(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  color: string = '#d97706',
+  alpha: number = 0.08
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  const rays = 28;
+  const angleStep = (Math.PI * 2) / rays;
+
+  ctx.fillStyle = color;
+  ctx.globalAlpha = alpha;
+
+  for (let i = 0; i < rays; i++) {
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    const a1 = i * angleStep;
+    const a2 = a1 + angleStep * 0.42;
+    ctx.lineTo(Math.cos(a1) * radius, Math.sin(a1) * radius);
+    ctx.lineTo(Math.cos(a2) * radius, Math.sin(a2) * radius);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Soft glowing radial wash over the rays
+  const radial = ctx.createRadialGradient(0, 0, 100, 0, 0, radius);
+  radial.addColorStop(0, 'rgba(255, 255, 255, 0.4)');
+  radial.addColorStop(0.5, 'rgba(254, 243, 199, 0.15)');
+  radial.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = radial;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/**
+ * Draws ornate corner filigree rosettes in all 4 corners of the outer frame
+ */
+function drawCornerFiligree(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  accentColor: string
+) {
+  const corners = [
+    { cx: x + 42, cy: y + 42 },
+    { cx: x + w - 42, cy: y + 42 },
+    { cx: x + 42, cy: y + h - 42 },
+    { cx: x + w - 42, cy: y + h - 42 },
+  ];
+
+  ctx.save();
+  for (const c of corners) {
+    // 4-point gold star rosette
+    drawDiamondStar(ctx, c.cx, c.cy, 22, accentColor);
+
+    // Surrounding fine ring
+    ctx.beginPath();
+    ctx.arc(c.cx, c.cy, 30, 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = accentColor;
+    ctx.globalAlpha = 0.55;
+    ctx.stroke();
+
+    // 4 small accent dots
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = accentColor;
+    const d = 36;
+    ctx.beginPath();
+    ctx.arc(c.cx, c.cy - d, 3, 0, Math.PI * 2);
+    ctx.arc(c.cx + d, c.cy, 3, 0, Math.PI * 2);
+    ctx.arc(c.cx, c.cy + d, 3, 0, Math.PI * 2);
+    ctx.arc(c.cx - d, c.cy, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws typographic section flourish divider: ✦ ─────────── ❖ ─────────── ✦
+ */
+function drawSectionFlourish(
+  ctx: CanvasRenderingContext2D,
+  y: number,
+  width: number,
+  color: string
+) {
+  ctx.save();
+  const halfW = width / 2;
+  const startX = (A4_WIDTH - width) / 2;
+  const midX = A4_WIDTH / 2;
+
+  // Center diamond motif
+  drawDiamondStar(ctx, midX, y, 16, color);
+
+  // Left and right thin accent lines
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.globalAlpha = 0.45;
+
+  ctx.beginPath();
+  ctx.moveTo(startX, y);
+  ctx.lineTo(midX - 35, y);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(midX + 35, y);
+  ctx.lineTo(startX + width, y);
+  ctx.stroke();
+
+  // End stars
+  ctx.globalAlpha = 0.75;
+  drawDiamondStar(ctx, startX, y, 10, color);
+  drawDiamondStar(ctx, startX + width, y, 10, color);
+
+  ctx.restore();
+}
+
+/**
+ * Renders the entire A4 poster onto a 2480x3508 canvas at 300 DPI.
+ * Beautiful, luxurious background design with zero wasted dead space.
  */
 export async function renderA4PosterToCanvas(data: A4PosterData): Promise<HTMLCanvasElement> {
+  // Ensure web fonts are completely ready before canvas renders
+  await ensureFontsLoaded();
+
   const canvas = document.createElement('canvas');
   canvas.width = A4_WIDTH;
   canvas.height = A4_HEIGHT;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not get 2D canvas context');
 
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
   const { template } = data;
+  const fontChoice: FontChoice = data.fontFamily || template.fontFamily || 'tribal-ornate';
 
-  // 1. Draw Base Template Gradient
-  drawFallbackGradient(ctx, template.bgGradient);
+  // 1. Draw Rich Multi-Stop Background Gradient
+  drawRichBackground(ctx, template.bgGradient, template.bgTheme);
 
-  // 2. Draw Custom Background Image with Adjustable Transparency (Blending with Gradient)
+  // 2. Draw Custom Background Image with Opacity (if uploaded)
   if (data.customBgUrl) {
     try {
       const customImg = await loadImage(data.customBgUrl);
@@ -140,422 +320,323 @@ export async function renderA4PosterToCanvas(data: A4PosterData): Promise<HTMLCa
     }
   }
 
-  // Draw decorative outer frame
-  drawDecorativeFrame(ctx, template);
+  // 3. FULL-BLEED LUXURY CARD CONTAINER (Leaves NO large empty margins!)
+  // Inset: 36px from all sides. Card Width = 2408px, Card Height = 3436px!
+  const cardInset = 36;
+  const cardW = A4_WIDTH - cardInset * 2;
+  const cardH = A4_HEIGHT - cardInset * 2;
+  const cardBorderColor = template.cardBorder || '#1e3a8a';
+  const accentColor = template.accentColor || template.cardInnerBorder || '#d97706';
 
-  let currentY = 120;
-
-  // 3. Draw Top Badge (if enabled)
-  const badgeText = (data.badgeText || template.badgeText || '').toUpperCase();
-  if (data.showBadge !== false && badgeText) {
-    drawPillBadge(ctx, badgeText, template.accentColor, template.textColor, currentY);
-    currentY += 150;
-  } else {
-    currentY += 60;
-  }
-
-  // 4. Draw Header Titles
-  const mainTitle = data.customTitle || template.defaultTitle;
-  const subtitle = data.customSubtitle || template.defaultSubtitle;
-  const titleSize = data.titleFontSize || 82;
-
-  // Main Title
   ctx.save();
-  ctx.textAlign = 'center';
-  ctx.fillStyle = template.titleColor;
-  ctx.font = template.fontFamily === 'serif' 
-    ? `bold ${titleSize}px "Times New Roman", Georgia, serif`
-    : `bold ${titleSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+  // Outer Card Fill & Primary Border
+  drawRoundedRectPath(ctx, cardInset, cardInset, cardW, cardH, 44);
+  ctx.fillStyle = template.cardBg || '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = cardBorderColor;
+  ctx.stroke();
 
-  wrapText(ctx, mainTitle, A4_WIDTH / 2, currentY, A4_WIDTH - 380, titleSize * 1.25);
-  currentY += titleSize * 1.35;
-
-  // Person Name (if memorial / wedding / spotlight)
-  if (data.personName && data.personName.trim()) {
-    const nameSize = Math.max(76, Math.round(titleSize * 1.2));
-    ctx.font = template.fontFamily === 'serif'
-      ? `italic bold ${nameSize}px Georgia, serif`
-      : `bold ${nameSize}px -apple-system, BlinkMacSystemFont, sans-serif`;
-    ctx.fillStyle = template.accentColor;
-    ctx.fillText(data.personName.trim(), A4_WIDTH / 2, currentY);
-    currentY += nameSize * 1.3;
-  }
-
-  // Subtitle
-  if (subtitle && subtitle.trim()) {
-    ctx.font = '40px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = template.subtitleColor;
-    wrapText(ctx, subtitle, A4_WIDTH / 2, currentY, A4_WIDTH - 460, 56);
-    currentY += 80;
-  }
+  // Inner Decorative Hairline Border (14px inside primary border)
+  const innerInset = cardInset + 14;
+  const innerW = cardW - 28;
+  const innerH = cardH - 28;
+  drawRoundedRectPath(ctx, innerInset, innerInset, innerW, innerH, 36);
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = template.cardInnerBorder || accentColor;
+  ctx.globalAlpha = 0.55;
+  ctx.stroke();
   ctx.restore();
 
-  // 5. Optional Portrait Photo
-  const hasPhoto = data.showPhoto !== false && Boolean(data.photoUrl) && data.photoShape !== 'none';
-  if (hasPhoto && data.photoUrl) {
+  // Draw Ornate Corner Filigree Rosettes in the 4 corners
+  drawCornerFiligree(ctx, innerInset, innerInset, innerW, innerH, accentColor);
+
+  // 4. CELESTIAL BACKGROUND ACCENTS
+  // If template is sunburst-gold or dawn or memorial: draw radiant sunburst behind the QR code
+  const isRadiantTheme =
+    template.bgTheme === 'sunburst-gold' ||
+    template.bgTheme === 'sunset-radiant' ||
+    template.motifType === 'sunrise' ||
+    template.category === 'memorial';
+
+  if (isRadiantTheme) {
+    drawCelestialSunburst(ctx, A4_WIDTH / 2, 1400, 1300, accentColor, 0.08);
+  }
+
+  // 5. Section: TOP TITLE ("SCAN ME FOR EULOGY")
+  // Towering, bold, expressive typography filling the top width!
+  const titleY = 115;
+  const titleSize = data.titleFontSize || 118;
+  const mainTitle = (data.customTitle || template.defaultTitle || 'SCAN ME FOR EULOGY').toUpperCase();
+
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = template.titleColor || '#1e3a8a';
+  ctx.font = getCanvasFont(fontChoice, titleSize, '900');
+
+  // Letter spacing for distinct display presence
+  wrapText(ctx, mainTitle, A4_WIDTH / 2, titleY, cardW - 120, titleSize * 1.25);
+  ctx.restore();
+
+  // 6. Section: GIGANTIC HERO QR CODE
+  // Takes up ~90% of the entire card width (2180px!). Towering presence!
+  const chosenQrSize = Math.max(1400, Math.min(2250, data.qrSize || 2100));
+  const qrFrameSize = chosenQrSize + 60; // 30px internal frame margin
+  const qrFrameX = (A4_WIDTH - qrFrameSize) / 2;
+  
+  // Y Position: Starts below the title with smooth offset adjustment
+  const baseQrY = 275;
+  const qrFrameY = Math.max(220, baseQrY + (data.qrCardOffsetY || 0));
+
+  // Determine Center Image for QR code:
+  // Embedded photo of subject (John Njenga Komu) or logo in QR center
+  let centerImageObj: HTMLImageElement | null = null;
+  const candidateCenterImg = data.showPhotoInQR !== false
+    ? (data.photoUrl || data.centerLogoUrl || null)
+    : (data.centerLogoUrl || null);
+
+  if (candidateCenterImg) {
     try {
-      const photoImg = await loadImage(data.photoUrl);
-      const photoSize = data.photoSize || 460;
-      const photoX = (A4_WIDTH - photoSize) / 2;
-      const photoY = currentY + 15;
-
-      ctx.save();
-      ctx.beginPath();
-      if (data.photoShape === 'arch') {
-        drawArch(ctx, photoX, photoY, photoSize, photoSize);
-      } else if (data.photoShape === 'circle') {
-        ctx.arc(photoX + photoSize / 2, photoY + photoSize / 2, photoSize / 2, 0, Math.PI * 2);
-      } else {
-        drawRoundedRect(ctx, photoX, photoY, photoSize, photoSize, 40);
-      }
-      ctx.closePath();
-
-      // Shadow
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.2)';
-      ctx.shadowBlur = 40;
-      ctx.shadowOffsetY = 16;
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-
-      // Clip image
-      ctx.clip();
-      ctx.drawImage(photoImg, photoX, photoY, photoSize, photoSize);
-      ctx.restore();
-
-      // Stroke border around photo
-      ctx.save();
-      ctx.lineWidth = 10;
-      ctx.strokeStyle = template.accentColor;
-      ctx.beginPath();
-      if (data.photoShape === 'arch') {
-        drawArch(ctx, photoX, photoY, photoSize, photoSize);
-      } else if (data.photoShape === 'circle') {
-        ctx.arc(photoX + photoSize / 2, photoY + photoSize / 2, photoSize / 2, 0, Math.PI * 2);
-      } else {
-        drawRoundedRect(ctx, photoX, photoY, photoSize, photoSize, 40);
-      }
-      ctx.stroke();
-      ctx.restore();
-
-      currentY += photoSize + 60;
+      centerImageObj = await loadImage(candidateCenterImg);
     } catch (e) {
-      console.warn('Failed to draw portrait photo:', e);
+      console.warn('Could not load center QR image, continuing without center photo:', e);
     }
   }
 
-  // 6. Centered Hero QR Card (PROPORTIONALLY LARGE)
-  const defaultCalculatedQrSize = hasPhoto ? 1120 : 1360;
-  const chosenQrSize = data.qrSize || defaultCalculatedQrSize;
-  
-  // Card dimensions
-  const cardPaddingX = 180;
-  const qrCardWidth = Math.min(A4_WIDTH - 240, chosenQrSize + cardPaddingX * 2);
-  const qrCardHeight = chosenQrSize + 340;
-  const qrCardX = (A4_WIDTH - qrCardWidth) / 2;
-  
-  // Dynamic Y positioning: Starts right below header/photo
-  const baseCardY = hasPhoto ? currentY + 30 : Math.max(currentY + 40, 680);
-  const qrCardY = Math.max(300, baseCardY + (data.qrCardOffsetY || 0));
+  // Draw the QR Code directly to context using our custom vector QR engine
+  const eyeStyle = data.qrEyeStyle || template.qrEyeStyle || 'circle-star';
+  const dotStyle = data.qrDotStyle || template.qrDotStyle || 'squares';
+  const qrColor = data.customQrColor || template.qrColor || '#1e293b';
+  const eyeColor = data.customEyeColor || template.qrEyeColor || qrColor;
+  const qrBorderColor = template.qrBorderColor || template.cardBorder || 'rgba(0,0,0,0.14)';
 
-  drawQRCard(ctx, qrCardX, qrCardY, qrCardWidth, qrCardHeight, data, template);
+  renderCustomQRToContext(ctx, qrFrameX, qrFrameY, qrFrameSize, {
+    url: data.url,
+    size: qrFrameSize,
+    eyeStyle,
+    dotStyle,
+    qrColor,
+    eyeColor,
+    bgColor: '#ffffff',
+    centerImage: centerImageObj,
+    centerImageRatio: data.qrLogoSize || 0.26,
+    centerShape: data.centerPhotoShape || 'rounded',
+    showFrameBorder: true,
+    frameBorderColor: qrBorderColor,
+    frameBorderRadius: 40,
+  });
 
-  // 7. Load and Draw QR Code Image (Guaranteed Non-Empty Fallback)
-  const qrX = qrCardX + (qrCardWidth - chosenQrSize) / 2;
-  const qrY = qrCardY + 110;
-  let qrDrawn = false;
+  // 7. SECTION DIVIDER FLOURISH
+  const flourishY = qrFrameY + qrFrameSize + 30;
+  drawSectionFlourish(ctx, flourishY, qrFrameSize * 0.95, accentColor);
 
-  // Try using data.qrDataUrl first if provided
-  if (data.qrDataUrl && data.qrDataUrl.length > 100) {
-    try {
-      const qrImg = await loadImage(data.qrDataUrl);
-      ctx.drawImage(qrImg, qrX, qrY, chosenQrSize, chosenQrSize);
-      qrDrawn = true;
-    } catch (err) {
-      console.warn('Failed to load pre-rendered QR dataUrl, falling back to reliable canvas:', err);
-    }
-  }
+  // 8. Section: PROMINENT NAME BANNER PILL ("JOHN NJENGA KOMU")
+  // Full-width luxury pill matching QR frame width, bold and prominent!
+  const bannerY = flourishY + 28;
+  const bannerH = 175;
+  const bannerW = qrFrameSize;
+  const bannerX = (A4_WIDTH - bannerW) / 2;
 
-  // If not drawn yet, generate directly with QRCode.toCanvas
-  if (!qrDrawn) {
-    try {
-      const qrColor = data.customQrColor || template.qrColor || '#0f172a';
-      const fallbackCanvas = await generateReliableQRCanvas(
-        data.url,
-        qrColor,
-        data.centerLogoUrl,
-        data.qrLogoSize || 0.28
-      );
-      ctx.drawImage(fallbackCanvas, qrX, qrY, chosenQrSize, chosenQrSize);
-      qrDrawn = true;
-    } catch (fallbackErr) {
-      console.error('Critical failure in fallback QR generation:', fallbackErr);
-    }
-  }
+  const rawPersonName = data.personName || template.defaultPersonName || data.documentTitle || 'JOHN NJENGA KOMU';
+  const personName = rawPersonName.trim().toUpperCase();
 
-  // 8. Bottom Section (Sunrise/Sunset, Quotes & Archival)
-  let bottomY = qrCardY + qrCardHeight + 70;
+  ctx.save();
+  // Drop shadow behind name pill
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.18)';
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetY = 12;
 
-  // Sunrise & Sunset (NO EMOJIS — Pure Classic Typography)
-  const shouldShowDates = data.showSunriseSunset !== false && (template.category === 'memorial' || template.showSunriseSunset);
+  // Banner background pill
+  drawRoundedRectPath(ctx, bannerX, bannerY, bannerW, bannerH, 36);
+  ctx.fillStyle = data.bannerBg || template.bannerBg || '#cbd5e1';
+  ctx.fill();
+
+  // Banner border stroke
+  ctx.shadowColor = 'transparent';
+  ctx.lineWidth = 4.5;
+  ctx.strokeStyle = data.bannerBorder || template.bannerBorder || '#64748b';
+  ctx.stroke();
+
+  // Name inside banner
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = data.bannerTextColor || template.bannerTextColor || template.titleColor || '#1e3a8a';
+  // Use authoritative slab font for name
+  ctx.font = getCanvasFont('alfa-slab', 106, '900');
+  ctx.fillText(personName, A4_WIDTH / 2, bannerY + bannerH / 2 + 4);
+  ctx.restore();
+
+  // 9. Section: SUNRISE & SUNSET DATES / EVENT METADATA
+  // Formatted in two prominent aligned lines (or single line if configured)
+  const shouldShowDates = data.showSunriseSunset !== false;
+  let nextSectionY = bannerY + bannerH + 40;
+
   if (shouldShowDates) {
-    drawSunriseSunset(ctx, bottomY, data.sunriseDate, data.sunsetDate, template);
-    bottomY += 120;
-  }
+    const isMemorial = template.category === 'memorial';
+    const sunriseVal = data.sunriseDate || template.defaultSunrise || (isMemorial ? '1958' : 'Saturday, 18 July 2026');
+    const sunsetVal = data.sunsetDate || template.defaultSunset || (isMemorial ? '16/06/2026' : 'Safari Park Hotel & Casino');
 
-  // Bottom Note / Quote
-  const noteText = data.bottomNote || template.defaultBottomNote;
-  if (data.showBottomNote !== false && noteText) {
     ctx.save();
     ctx.textAlign = 'center';
-    ctx.fillStyle = template.textColor;
-    ctx.font = template.fontFamily === 'serif' 
-      ? 'italic 40px Georgia, serif' 
-      : '38px -apple-system, BlinkMacSystemFont, sans-serif';
-    wrapText(ctx, noteText, A4_WIDTH / 2, bottomY, A4_WIDTH - 400, 56);
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = template.textColor || '#1e293b';
+
+    if (data.dateFormat === 'single-line') {
+      ctx.font = getCanvasFont('serif-slab', 76, 'bold');
+      const label1 = isMemorial ? 'SUNRISE:' : 'DATE:';
+      const label2 = isMemorial ? 'SUNSET:' : 'VENUE:';
+      ctx.fillText(`${label1} ${sunriseVal}   •   ${label2} ${sunsetVal}`, A4_WIDTH / 2, nextSectionY);
+      nextSectionY += 95;
+    } else {
+      // TWO CLEAN PROMINENT LINES WITH COLON ALIGNMENT (User's Exact Design!)
+      ctx.font = getCanvasFont('serif-slab', 84, 'bold');
+      const label1 = isMemorial ? 'Sunrise : ' : 'Date : ';
+      const label2 = isMemorial ? 'Sunset  : ' : 'Venue : ';
+      ctx.fillText(`${label1} ${sunriseVal}`, A4_WIDTH / 2, nextSectionY);
+      nextSectionY += 94;
+      ctx.fillText(`${label2} ${sunsetVal}`, A4_WIDTH / 2, nextSectionY);
+      nextSectionY += 105;
+    }
     ctx.restore();
   }
 
-  // 9. Whizpoint Archival & Temporary Hosting Notice (Mandatory for Non-Pro)
+  // 10. Section: PROMINENT SCAN NOTICE ("INTERNET CONNECTION REQUIRED!!")
+  // Bold vibrant red alert font filling the width as in user's design!
+  if (data.showNotice !== false) {
+    const noticeText = (data.noticeText || template.defaultNotice || 'INTERNET CONNECTION REQUIRED!!').toUpperCase();
+    const noticeColor = data.noticeColor || template.noticeColor || '#dc2626';
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = noticeColor;
+    ctx.font = 'bold 78px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(noticeText, A4_WIDTH / 2, nextSectionY);
+    nextSectionY += 95;
+    ctx.restore();
+  }
+
+  // 11. Optional Scripture / Quote / Bottom Note
+  const noteText = data.bottomNote || template.defaultBottomNote;
+  if (data.showBottomNote !== false && noteText && noteText.trim()) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = template.subtitleColor || '#64748b';
+    ctx.font = 'italic 50px "Playfair Display", Georgia, serif';
+    wrapText(ctx, noteText, A4_WIDTH / 2, nextSectionY, cardW - 180, 68);
+    ctx.restore();
+  }
+
+  // 12. Official Whizpoint Archival & Publication Verification Footer
   const isNoticeMandatory = !data.isProUser;
   if (isNoticeMandatory || data.showHostingNotice !== false) {
-    drawHostingNotice(ctx, data.slug);
+    drawOfficialFooter(ctx, data.slug, accentColor);
   }
 
   return canvas;
 }
 
-// ---------------------------------------------------------------------------
-// DRAWING HELPERS (NO EMOJIS)
-// ---------------------------------------------------------------------------
-
-function drawFallbackGradient(ctx: CanvasRenderingContext2D, bgGradient: string) {
+/**
+ * Draws rich multi-stop background gradient matching chosen theme
+ */
+function drawRichBackground(
+  ctx: CanvasRenderingContext2D,
+  bgGradient: string,
+  theme?: string
+) {
+  // If gradient already provided, draw radial/linear sweep
   const grad = ctx.createLinearGradient(0, 0, 0, A4_HEIGHT);
-  if (bgGradient.includes('#0f172a') || bgGradient.includes('#09090b') || bgGradient.includes('#022c22')) {
+  if (theme === 'midnight-gold') {
     grad.addColorStop(0, '#090d16');
-    grad.addColorStop(0.5, '#1e1b4b');
-    grad.addColorStop(1, '#090d16');
-  } else if (bgGradient.includes('#fef3c7') || bgGradient.includes('#fffbeb')) {
-    grad.addColorStop(0, '#fffbeb');
-    grad.addColorStop(0.35, '#fef3c7');
-    grad.addColorStop(0.7, '#ede9fe');
-    grad.addColorStop(1, '#fdf2f8');
-  } else if (bgGradient.includes('#f0fdf4')) {
+    grad.addColorStop(0.4, '#1e1b4b');
+    grad.addColorStop(1, '#050811');
+  } else if (theme === 'botanical-sage') {
     grad.addColorStop(0, '#f0fdf4');
-    grad.addColorStop(0.5, '#dcfce7');
-    grad.addColorStop(1, '#f8fafc');
-  } else if (bgGradient.includes('#eff6ff')) {
-    grad.addColorStop(0, '#eff6ff');
-    grad.addColorStop(0.4, '#dbeafe');
-    grad.addColorStop(1, '#ffffff');
+    grad.addColorStop(0.4, '#dcfce7');
+    grad.addColorStop(1, '#ecfdf5');
+  } else if (theme === 'sunset-radiant') {
+    grad.addColorStop(0, '#fff7ed');
+    grad.addColorStop(0.35, '#ffedd5');
+    grad.addColorStop(0.7, '#fed7aa');
+    grad.addColorStop(1, '#fbcfe8');
+  } else if (theme === 'emerald-luxe') {
+    grad.addColorStop(0, '#064e3b');
+    grad.addColorStop(0.5, '#022c22');
+    grad.addColorStop(1, '#052e16');
+  } else if (theme === 'burgundy-velvet') {
+    grad.addColorStop(0, '#fff1f2');
+    grad.addColorStop(0.4, '#ffe4e6');
+    grad.addColorStop(1, '#fdf2f8');
+  } else if (theme === 'ocean-deep') {
+    grad.addColorStop(0, '#ecfeff');
+    grad.addColorStop(0.4, '#cffafe');
+    grad.addColorStop(1, '#eff6ff');
+  } else if (theme === 'onyx-platinum') {
+    grad.addColorStop(0, '#27272a');
+    grad.addColorStop(0.5, '#18181b');
+    grad.addColorStop(1, '#09090b');
   } else {
-    grad.addColorStop(0, '#f8fafc');
-    grad.addColorStop(0.5, '#f1f5f9');
-    grad.addColorStop(1, '#e2e8f0');
+    // Default Sunburst Gold / Heavenly Dawn
+    grad.addColorStop(0, '#fffbeb');
+    grad.addColorStop(0.25, '#fef3c7');
+    grad.addColorStop(0.65, '#eff6ff');
+    grad.addColorStop(1, '#dbeafe');
   }
+
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, A4_WIDTH, A4_HEIGHT);
 }
 
-function drawDecorativeFrame(ctx: CanvasRenderingContext2D, template: A4Template) {
-  const inset = 60;
-  ctx.save();
-  ctx.strokeStyle = template.accentColor;
-  ctx.lineWidth = 4;
-  ctx.globalAlpha = 0.35;
-  ctx.strokeRect(inset, inset, A4_WIDTH - inset * 2, A4_HEIGHT - inset * 2);
-
-  // Inner subtle border
-  ctx.lineWidth = 1.5;
-  ctx.globalAlpha = 0.2;
-  const innerInset = 76;
-  ctx.strokeRect(innerInset, innerInset, A4_WIDTH - innerInset * 2, A4_HEIGHT - innerInset * 2);
-  ctx.restore();
-}
-
-function drawPillBadge(
+/**
+ * Draws Whizpoint official verified publication footer
+ */
+function drawOfficialFooter(
   ctx: CanvasRenderingContext2D,
-  text: string,
-  accentColor: string,
-  textColor: string,
-  badgeY: number
+  slug: string,
+  accentColor: string = '#ca8a04'
 ) {
   ctx.save();
-  ctx.font = 'bold 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  const textWidth = ctx.measureText(text).width;
-  const badgeWidth = textWidth + 120;
-  const badgeHeight = 64;
-  const badgeX = (A4_WIDTH - badgeWidth) / 2;
+  const noticeY = A4_HEIGHT - 110;
 
-  // Pill background
+  // Thin subtle divider line with centered star
   ctx.beginPath();
-  drawRoundedRect(ctx, badgeX, badgeY, badgeWidth, badgeHeight, 32);
-  ctx.fillStyle = accentColor;
-  ctx.globalAlpha = 0.14;
-  ctx.fill();
-
-  // Pill border
-  ctx.strokeStyle = accentColor;
-  ctx.lineWidth = 2.5;
-  ctx.globalAlpha = 0.8;
-  ctx.stroke();
-
-  // Text
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = accentColor;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, A4_WIDTH / 2, badgeY + badgeHeight / 2 + 2);
-  ctx.restore();
-}
-
-function drawQRCard(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  data: A4PosterData,
-  template: A4Template
-) {
-  ctx.save();
-
-  // Drop Shadow
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.18)';
-  ctx.shadowBlur = 70;
-  ctx.shadowOffsetY = 28;
-
-  // Background Card
-  ctx.beginPath();
-  drawRoundedRect(ctx, x, y, w, h, 56);
-  ctx.fillStyle = template.cardBg || '#ffffff';
-  ctx.fill();
-
-  // Border
-  ctx.shadowColor = 'transparent';
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = template.cardBorder || 'rgba(0, 0, 0, 0.08)';
-  ctx.stroke();
-
-  // Card Header Prompt (NO EMOJIS)
-  ctx.font = 'bold 34px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillStyle = template.accentColor;
-  ctx.textAlign = 'center';
-  ctx.fillText('POINT CAMERA TO READ', x + w / 2, y + 74);
-
-  // Card Footer URL Pill: e.whizpoint.app/[slug]
-  const pillY = y + h - 120;
-  const pillHeight = 70;
-  const displayUrl = data.url.replace(/^https?:\/\//, '');
-
-  ctx.font = 'bold 36px "SF Mono", Consolas, monospace';
-  const urlWidth = ctx.measureText(displayUrl).width;
-  const pillWidth = Math.min(w - 140, urlWidth + 100);
-  const pillX = x + (w - pillWidth) / 2;
-
-  ctx.beginPath();
-  drawRoundedRect(ctx, pillX, pillY, pillWidth, pillHeight, 35);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.06)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.12)';
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  ctx.fillStyle = '#0f172a';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(displayUrl, x + w / 2, pillY + pillHeight / 2);
-
-  ctx.restore();
-}
-
-function drawSunriseSunset(
-  ctx: CanvasRenderingContext2D,
-  y: number,
-  sunrise?: string,
-  sunset?: string,
-  template?: A4Template
-) {
-  const sunriseText = sunrise ? `SUNRISE: ${sunrise.toUpperCase()}` : 'SUNRISE: 12 JAN 1954';
-  const sunsetText = sunset ? `SUNSET: ${sunset.toUpperCase()}` : 'SUNSET: 08 NOV 2026';
-
-  ctx.save();
-  ctx.textAlign = 'center';
-  ctx.font = 'bold 44px -apple-system, BlinkMacSystemFont, Georgia, serif';
-  ctx.fillStyle = template?.accentColor || '#d97706';
-
-  // NO EMOJIS — Classic typographic em-dash
-  const combined = `${sunriseText}   —   ${sunsetText}`;
-  ctx.fillText(combined, A4_WIDTH / 2, y);
-  ctx.restore();
-}
-
-function drawHostingNotice(ctx: CanvasRenderingContext2D, slug: string) {
-  ctx.save();
-  const noticeY = A4_HEIGHT - 170;
-
-  // Divider line
-  ctx.beginPath();
-  ctx.moveTo(300, noticeY - 45);
-  ctx.lineTo(A4_WIDTH - 300, noticeY - 45);
-  ctx.strokeStyle = 'rgba(100, 116, 139, 0.35)';
+  ctx.moveTo(350, noticeY - 30);
+  ctx.lineTo(A4_WIDTH / 2 - 25, noticeY - 30);
+  ctx.moveTo(A4_WIDTH / 2 + 25, noticeY - 30);
+  ctx.lineTo(A4_WIDTH - 350, noticeY - 30);
+  ctx.strokeStyle = 'rgba(100, 116, 139, 0.32)';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // Main system line
+  drawDiamondStar(ctx, A4_WIDTH / 2, noticeY - 30, 9, accentColor);
+
+  // Verification text
   ctx.textAlign = 'center';
-  ctx.font = 'bold 26px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillStyle = '#475569';
+  ctx.font = 'bold 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = '#64748b';
   ctx.fillText(
-    'WHIZPOINT FLIPBOOK DIGITAL PUBLISHING ENGINE  •  OFFICIAL VERIFIED PUBLICATION',
+    'WHIZPOINT DIGITAL PUBLISHING ENGINE  •  OFFICIAL VERIFIED PUBLICATION',
     A4_WIDTH / 2,
     noticeY
   );
 
-  // Temporary hosting & archival contact notice
-  ctx.font = '24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillStyle = '#64748b';
-  ctx.fillText(
-    'Cloud Hosting Window Active. For Permanent Archival or Re-Hosting inquiries, contact: WhatsApp +254 754 783 683  •  support@whizpoint.app',
-    A4_WIDTH / 2,
-    noticeY + 40
-  );
-
-  // URL line
-  ctx.font = '22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace';
+  // Link
+  ctx.font = '24px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace';
   ctx.fillStyle = '#94a3b8';
-  ctx.fillText(`e.whizpoint.app/${slug}  •  whizpoint.app`, A4_WIDTH / 2, noticeY + 76);
+  ctx.fillText(
+    `e.whizpoint.app/${slug || 'publication'}  •  whizpoint.app`,
+    A4_WIDTH / 2,
+    noticeY + 38
+  );
 
   ctx.restore();
 }
 
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-) {
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-}
-
-function drawArch(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
-  const r = w / 2;
-  ctx.moveTo(x, y + h);
-  ctx.lineTo(x, y + r);
-  ctx.arc(x + r, y + r, r, Math.PI, 0, false);
-  ctx.lineTo(x + w, y + h);
-  ctx.lineTo(x, y + h);
-}
-
+/**
+ * Wraps text cleanly on canvas
+ */
 function wrapText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -583,16 +664,6 @@ function wrapText(
   ctx.fillText(line.trim(), x, currentY);
 }
 
-function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = (e) => reject(e);
-    img.src = src;
-  });
-}
-
 // ---------------------------------------------------------------------------
 // EXPORT DISPATCHERS (PDF, PNG, PRINT)
 // ---------------------------------------------------------------------------
@@ -602,7 +673,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
  */
 export async function downloadA4PDF(data: A4PosterData) {
   const canvas = await renderA4PosterToCanvas(data);
-  const imgData = canvas.toDataURL('image/jpeg', 0.95);
+  const imgData = canvas.toDataURL('image/jpeg', 0.96);
 
   const pdf = new jsPDF({
     orientation: 'portrait',
@@ -611,7 +682,6 @@ export async function downloadA4PDF(data: A4PosterData) {
     compress: true,
   });
 
-  // Whizpoint System Metadata (Avoid any 3rd party attribution)
   pdf.setProperties({
     title: `${data.documentTitle} - Whizpoint A4 Standee`,
     subject: 'Whizpoint Flipbook Interactive Publication Standee / QR Poster',
@@ -622,7 +692,7 @@ export async function downloadA4PDF(data: A4PosterData) {
 
   // 210mm x 297mm full bleed
   pdf.addImage(imgData, 'JPEG', 0, 0, 210, 297, undefined, 'FAST');
-  
+
   const cleanTitle = (data.documentTitle || 'Publication').replace(/[^a-zA-Z0-9_-]/g, '_');
   pdf.save(`Whizpoint-A4-${cleanTitle}.pdf`);
 }
@@ -684,4 +754,35 @@ export async function printA4Poster(data: A4PosterData) {
     </html>
   `);
   printWindow.document.close();
+}
+
+/**
+ * Backward compatibility helper for legacy call sites
+ */
+export async function generateReliableQRCanvas(
+  url: string,
+  color: string,
+  logoUrl?: string | null,
+  logoSizePercent: number = 0.26
+): Promise<HTMLCanvasElement> {
+  let centerImg: HTMLImageElement | null = null;
+  if (logoUrl) {
+    try {
+      centerImg = await loadImage(logoUrl);
+    } catch (e) {
+      // Continue without logo
+    }
+  }
+
+  return generateCustomQRCanvas(1500, {
+    url,
+    size: 1500,
+    eyeStyle: 'circle-star',
+    dotStyle: 'squares',
+    qrColor: color || '#1e293b',
+    eyeColor: color || '#1e293b',
+    centerImage: centerImg,
+    centerImageRatio: logoSizePercent || 0.26,
+    showFrameBorder: true,
+  });
 }

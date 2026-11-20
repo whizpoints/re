@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { createPortal } from 'react-dom';
 import {
   X,
   Download,
@@ -15,8 +14,6 @@ import {
   Image as ImageIcon,
   Check,
   Info,
-  Phone,
-  MessageSquare,
   ZoomIn,
   ZoomOut,
   Eye,
@@ -25,18 +22,21 @@ import {
   Type,
   QrCode,
   Palette,
-  Lock,
+  AlertCircle,
+  Trash2,
+  Calendar,
+  User,
+  ShieldAlert,
 } from 'lucide-react';
-import QRCodeStyling from 'qr-code-styling';
-import { A4_TEMPLATES, A4Template } from '@/lib/templates/a4-templates';
+import { A4_TEMPLATES, A4Template, FontChoice } from '@/lib/templates/a4-templates';
 import {
   A4PosterData,
   renderA4PosterToCanvas,
-  generateReliableQRCanvas,
   downloadA4PDF,
   downloadA4PNG,
   printA4Poster,
 } from '@/lib/a4-generator';
+import { QREyeStyle, QRDotStyle } from '@/lib/custom-qr-engine';
 import toast from 'react-hot-toast';
 
 interface A4PosterStudioProps {
@@ -71,49 +71,56 @@ export function A4PosterStudio({
   // Active Customization Section
   const [activeTab, setActiveTab] = useState<'templates' | 'qr' | 'typography' | 'photo' | 'background' | 'hosting'>('templates');
 
-  // Selected Template
+  // Selected Template (Default: First Memorial template redesigned like user's upload)
   const [selectedTemplate, setSelectedTemplate] = useState<A4Template>(A4_TEMPLATES[0]);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Customizable Texts
-  const [customTitle, setCustomTitle] = useState(documentTitle || A4_TEMPLATES[0].defaultTitle);
-  const [customSubtitle, setCustomSubtitle] = useState(A4_TEMPLATES[0].defaultSubtitle);
-  const [badgeText, setBadgeText] = useState(A4_TEMPLATES[0].badgeText);
-  const [personName, setPersonName] = useState('');
-  const [sunriseDate, setSunriseDate] = useState('12 Jan 1954');
-  const [sunsetDate, setSunsetDate] = useState('08 Nov 2026');
-  const [bottomNote, setBottomNote] = useState(A4_TEMPLATES[0].defaultBottomNote);
+  const [customTitle, setCustomTitle] = useState(A4_TEMPLATES[0].defaultTitle);
+  const [personName, setPersonName] = useState(A4_TEMPLATES[0].defaultPersonName || 'JOHN NJENGA KOMU');
+  const [sunriseDate, setSunriseDate] = useState(A4_TEMPLATES[0].defaultSunrise || '1958');
+  const [sunsetDate, setSunsetDate] = useState(A4_TEMPLATES[0].defaultSunset || '16/06/2026');
+  const [dateFormat, setDateFormat] = useState<'two-lines' | 'single-line'>('two-lines');
+  const [noticeText, setNoticeText] = useState(A4_TEMPLATES[0].defaultNotice || 'INTERNET CONNECTION REQUIRED!!');
+  const [noticeColor, setNoticeColor] = useState(A4_TEMPLATES[0].noticeColor || '#dc2626');
+  const [showNotice, setShowNotice] = useState(true);
+  const [bottomNote, setBottomNote] = useState(A4_TEMPLATES[0].defaultBottomNote || '');
+  const [showBottomNote, setShowBottomNote] = useState(true);
 
-  // Sizing & Positioning Controls (Default Large QR Code: 1360px!)
-  const [titleFontSize, setTitleFontSize] = useState<number>(82);
-  const [qrSize, setQrSize] = useState<number>(1360);
+  // Sizing & Positioning Controls (Default Large QR Code: 2100px! Full-Bleed Dominant Hero)
+  const [titleFontSize, setTitleFontSize] = useState<number>(118);
+  const [qrSize, setQrSize] = useState<number>(2100);
   const [qrCardOffsetY, setQrCardOffsetY] = useState<number>(0);
-  const [photoSize, setPhotoSize] = useState<number>(460);
-  const [qrLogoSize, setQrLogoSize] = useState<number>(0.38);
+  const [qrLogoSize, setQrLogoSize] = useState<number>(0.26);
+
+  // QR Customization
+  const [qrEyeStyle, setQrEyeStyle] = useState<QREyeStyle>(A4_TEMPLATES[0].qrEyeStyle || 'circle-star');
+  const [qrDotStyle, setQrDotStyle] = useState<QRDotStyle>(A4_TEMPLATES[0].qrDotStyle || 'squares');
+  const [customQrColor, setCustomQrColor] = useState<string>(A4_TEMPLATES[0].qrColor);
+  const [customEyeColor, setCustomEyeColor] = useState<string>(A4_TEMPLATES[0].qrEyeColor || A4_TEMPLATES[0].qrColor);
+
+  // Typography & Styling
+  const [fontFamily, setFontFamily] = useState<FontChoice>(A4_TEMPLATES[0].fontFamily || 'tribal-ornate');
+  const [bannerBg, setBannerBg] = useState<string>(A4_TEMPLATES[0].bannerBg || '#cbd5e1');
+  const [bannerBorder, setBannerBorder] = useState<string>(A4_TEMPLATES[0].bannerBorder || '#64748b');
+  const [bannerTextColor, setBannerTextColor] = useState<string>(A4_TEMPLATES[0].bannerTextColor || '#1e3a8a');
 
   // Layout Visibility Toggles
-  const [showBadge, setShowBadge] = useState(true);
-  const [showPhoto, setShowPhoto] = useState(false);
   const [showSunriseSunset, setShowSunriseSunset] = useState(true);
-  const [showBottomNote, setShowBottomNote] = useState(true);
   const [showHostingNotice, setShowHostingNotice] = useState(true);
 
-  // Photo
+  // Photo / Center Avatar (Embedded inside QR code by default, matching user's template)
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [photoShape, setPhotoShape] = useState<'circle' | 'arch' | 'rounded' | 'none'>('arch');
+  const [showPhotoInQR, setShowPhotoInQR] = useState(true);
+  const [centerPhotoShape, setCenterPhotoShape] = useState<'rounded' | 'circle' | 'diamond' | 'shield'>('rounded');
+  const [centerLogoUrl, setCenterLogoUrl] = useState<string | null>(initialLogoUrl || null);
 
   // Custom Background & Transparency
   const [customBgUrl, setCustomBgUrl] = useState<string | null>(null);
   const [customBgOpacity, setCustomBgOpacity] = useState<number>(0.6);
 
-  // QR Customization
-  const [centerLogoUrl, setCenterLogoUrl] = useState<string | undefined>(initialLogoUrl || '/logo.png');
-  const [qrDotsType, setQrDotsType] = useState<'extra-rounded' | 'rounded' | 'dots' | 'classy' | 'square'>('extra-rounded');
-  const [qrCornersType, setQrCornersType] = useState<'extra-rounded' | 'square' | 'dot'>('extra-rounded');
-  const [customQrColor, setCustomQrColor] = useState<string>(A4_TEMPLATES[0].qrColor);
-
-  // Canvas Zoom: Defaults directly to 70% as requested by the user
+  // Canvas Zoom: Defaults directly to 70%
   const [canvasZoom, setCanvasZoom] = useState<number>(0.7);
 
   // Loading states
@@ -122,79 +129,8 @@ export function A4PosterStudio({
   const [isPrinting, setIsPrinting] = useState(false);
   const [isRenderingPreview, setIsRenderingPreview] = useState(false);
 
-  // Offscreen QR Generator
-  const qrRef = useRef<HTMLDivElement>(null);
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
-
-  // Live Canvas Viewport Ref (Guarantees 100% WYSIWYG match to PDF)
+  // Live Canvas Viewport Ref (100% WYSIWYG match to PDF)
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
-
-  // Generate QR Code data URL when relevant settings change
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const qr = new QRCodeStyling({
-      width: 1500,
-      height: 1500,
-      type: 'canvas',
-      data: url,
-      margin: 16,
-      image: centerLogoUrl || undefined,
-      dotsOptions: {
-        color: customQrColor || selectedTemplate.qrColor || '#0f172a',
-        type: qrDotsType,
-      },
-      cornersSquareOptions: {
-        color: customQrColor || selectedTemplate.qrColor || '#0f172a',
-        type: qrCornersType as any,
-      },
-      cornersDotOptions: {
-        color: customQrColor || selectedTemplate.qrColor || '#0f172a',
-        type: qrCornersType === 'extra-rounded' ? 'dot' : (qrCornersType as any),
-      },
-      imageOptions: {
-        crossOrigin: 'anonymous',
-        margin: 10,
-        imageSize: qrLogoSize,
-      },
-      backgroundOptions: {
-        color: '#ffffff',
-      },
-    });
-
-    // Primary: Generate immediately and reliably with canvas error correction
-    const targetColor = customQrColor || selectedTemplate.qrColor || '#0f172a';
-    generateReliableQRCanvas(url, targetColor, centerLogoUrl, qrLogoSize)
-      .then((reliableCanvas) => {
-        setQrDataUrl(reliableCanvas.toDataURL('image/png'));
-      })
-      .catch((err) => {
-        console.warn('Reliable QR generator fallback triggered:', err);
-      });
-
-    // Optional: Also render to qrRef if styler succeeds
-    if (qrRef.current) {
-      qrRef.current.innerHTML = '';
-      try {
-        qr.append(qrRef.current);
-        setTimeout(() => {
-          const canvas = qrRef.current?.querySelector('canvas') as HTMLCanvasElement;
-          if (canvas) {
-            try {
-              const dataUrl = canvas.toDataURL('image/png');
-              if (dataUrl && dataUrl.length > 200) {
-                setQrDataUrl(dataUrl);
-              }
-            } catch (e) {
-              // Tainted or unavailable, keep reliable canvas
-            }
-          }
-        }, 150);
-      } catch (e) {
-        // Styler error, reliable canvas already set
-      }
-    }
-  }, [isOpen, url, customQrColor, selectedTemplate.qrColor, centerLogoUrl, qrDotsType, qrCornersType, qrLogoSize]);
 
   // Build Payload
   const buildPosterData = useCallback((): A4PosterData => ({
@@ -203,28 +139,34 @@ export function A4PosterStudio({
     url,
     template: selectedTemplate,
     customTitle,
-    customSubtitle,
-    badgeText,
     personName,
     sunriseDate,
     sunsetDate,
+    dateFormat,
+    noticeText,
+    noticeColor,
+    showNotice,
     bottomNote,
+    showBottomNote,
     titleFontSize,
     qrSize,
     qrCardOffsetY,
-    photoSize,
-    showBadge,
-    showPhoto,
     showSunriseSunset,
-    showBottomNote,
     photoUrl,
-    photoShape,
-    customBgUrl,
-    customBgOpacity,
-    qrDataUrl,
+    showPhotoInQR,
+    centerPhotoShape,
     centerLogoUrl,
     qrLogoSize,
+    qrEyeStyle,
+    qrDotStyle,
     customQrColor,
+    customEyeColor,
+    fontFamily,
+    bannerBg,
+    bannerBorder,
+    bannerTextColor,
+    customBgUrl,
+    customBgOpacity,
     showHostingNotice: isProUser ? showHostingNotice : true,
     isProUser,
   }), [
@@ -233,35 +175,41 @@ export function A4PosterStudio({
     url,
     selectedTemplate,
     customTitle,
-    customSubtitle,
-    badgeText,
     personName,
     sunriseDate,
     sunsetDate,
+    dateFormat,
+    noticeText,
+    noticeColor,
+    showNotice,
     bottomNote,
+    showBottomNote,
     titleFontSize,
     qrSize,
     qrCardOffsetY,
-    photoSize,
-    showBadge,
-    showPhoto,
     showSunriseSunset,
-    showBottomNote,
     photoUrl,
-    photoShape,
-    customBgUrl,
-    customBgOpacity,
-    qrDataUrl,
+    showPhotoInQR,
+    centerPhotoShape,
     centerLogoUrl,
     qrLogoSize,
+    qrEyeStyle,
+    qrDotStyle,
     customQrColor,
+    customEyeColor,
+    fontFamily,
+    bannerBg,
+    bannerBorder,
+    bannerTextColor,
+    customBgUrl,
+    customBgOpacity,
     showHostingNotice,
     isProUser,
   ]);
 
   // Live Canvas Renderer (Draws the exact output canvas onto the on-screen preview)
   const updatePreviewCanvas = useCallback(async () => {
-    if (!previewCanvasRef.current || !qrDataUrl) return;
+    if (!previewCanvasRef.current) return;
 
     try {
       setIsRenderingPreview(true);
@@ -284,14 +232,14 @@ export function A4PosterStudio({
     } finally {
       setIsRenderingPreview(false);
     }
-  }, [buildPosterData, qrDataUrl]);
+  }, [buildPosterData]);
 
   // Update preview canvas whenever any setting changes
   useEffect(() => {
-    if (isOpen && qrDataUrl) {
+    if (isOpen) {
       updatePreviewCanvas();
     }
-  }, [isOpen, qrDataUrl, updatePreviewCanvas]);
+  }, [isOpen, updatePreviewCanvas]);
 
   // Filter templates
   const filteredTemplates = useMemo(() => {
@@ -308,23 +256,31 @@ export function A4PosterStudio({
   // Handle template selection
   const handleSelectTemplate = (tpl: A4Template) => {
     setSelectedTemplate(tpl);
-    setBadgeText(tpl.badgeText);
     setCustomTitle(tpl.defaultTitle);
-    setCustomSubtitle(tpl.defaultSubtitle);
-    setBottomNote(tpl.defaultBottomNote);
+    if (tpl.defaultPersonName) setPersonName(tpl.defaultPersonName);
+    if (tpl.defaultSunrise) setSunriseDate(tpl.defaultSunrise);
+    if (tpl.defaultSunset) setSunsetDate(tpl.defaultSunset);
+    if (tpl.defaultNotice) setNoticeText(tpl.defaultNotice);
+    setNoticeColor(tpl.noticeColor || '#dc2626');
+    setBottomNote(tpl.defaultBottomNote || '');
     setCustomQrColor(tpl.qrColor);
+    setCustomEyeColor(tpl.qrEyeColor || tpl.qrColor);
+    setQrEyeStyle(tpl.qrEyeStyle || 'circle-star');
+    setQrDotStyle(tpl.qrDotStyle || 'squares');
+    setFontFamily(tpl.fontFamily || 'tribal-ornate');
+    setBannerBg(tpl.bannerBg || '#cbd5e1');
+    setBannerBorder(tpl.bannerBorder || '#64748b');
+    setBannerTextColor(tpl.bannerTextColor || tpl.titleColor);
   };
 
-  // Photo Upload Handler
+  // Photo Upload Handler (for Center of QR or Portrait)
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
       reader.onload = (event) => {
         setPhotoUrl(event.target?.result as string);
-        setShowPhoto(true);
-        if (photoShape === 'none') setPhotoShape('arch');
-        if (qrSize > 1150) setQrSize(1120); // Automatically adjust QR size to fit photo
+        setShowPhotoInQR(true);
       };
       reader.readAsDataURL(file);
     }
@@ -337,6 +293,7 @@ export function A4PosterStudio({
       const reader = new FileReader();
       reader.onload = (event) => {
         setCenterLogoUrl(event.target?.result as string);
+        setShowPhotoInQR(true);
       };
       reader.readAsDataURL(file);
     }
@@ -400,12 +357,9 @@ export function A4PosterStudio({
 
   if (!isOpen || !mounted) return null;
 
-  const modalContent = (
+  return (
     <div className="fixed inset-0 z-[99999] bg-slate-950/92 backdrop-blur-xl flex flex-col w-screen h-screen overflow-hidden select-none animate-in fade-in duration-200">
       
-      {/* Hidden offscreen QR renderer */}
-      <div ref={qrRef} className="hidden" />
-
       {/* ================================================================= */}
       {/* 1. TOP HEADER APP BAR                                             */}
       {/* ================================================================= */}
@@ -587,7 +541,7 @@ export function A4PosterStudio({
         {/* --------------------------------------------------------------- */}
         {isEditMode && (
           <aside
-            className={`w-full lg:w-[460px] xl:w-[490px] bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col h-full shrink-0 z-30 transition-all ${
+            className={`w-full lg:w-[480px] xl:w-[510px] bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col h-full shrink-0 z-30 transition-all ${
               mobileTab === 'canvas' ? 'hidden lg:flex' : 'flex'
             }`}
           >
@@ -595,10 +549,10 @@ export function A4PosterStudio({
             <div className="flex border-b border-slate-200 bg-slate-50/80 p-1.5 gap-1 shrink-0 overflow-x-auto custom-scrollbar">
               {[
                 { id: 'templates', label: '50 Templates', icon: Layers },
-                { id: 'qr', label: 'QR & Logo', icon: QrCode },
-                { id: 'typography', label: 'Text & Sizes', icon: Type },
-                { id: 'photo', label: 'Photo', icon: ImageIcon },
-                { id: 'background', label: 'Background', icon: Palette },
+                { id: 'qr', label: 'QR & Eyes', icon: QrCode },
+                { id: 'typography', label: 'Typography', icon: Type },
+                { id: 'photo', label: 'Photo & Media', icon: ImageIcon },
+                { id: 'background', label: 'Frame & Border', icon: Palette },
                 { id: 'hosting', label: 'Archival Policy', icon: Info },
               ].map((tab) => {
                 const Icon = tab.icon;
@@ -656,14 +610,14 @@ export function A4PosterStudio({
                     <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
-                      placeholder="Search templates (e.g. sunrise, marble, bistro)..."
+                      placeholder="Search templates (e.g. dawn, starburst, marble)..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
                   </div>
 
-                  {/* Grid of Templates */}
+                  {/* Grid of Redesigned Templates */}
                   <div className="grid grid-cols-2 gap-2.5 max-h-[58vh] overflow-y-auto pr-1 custom-scrollbar">
                     {filteredTemplates.map((tpl) => {
                       const isSelected = selectedTemplate.id === tpl.id;
@@ -671,7 +625,7 @@ export function A4PosterStudio({
                         <button
                           key={tpl.id}
                           onClick={() => handleSelectTemplate(tpl)}
-                          className={`text-left p-3 rounded-2xl border transition-all relative flex flex-col justify-between h-28 group overflow-hidden cursor-pointer ${
+                          className={`text-left p-3 rounded-2xl border transition-all relative flex flex-col justify-between h-32 group overflow-hidden cursor-pointer ${
                             isSelected
                               ? 'border-blue-600 ring-2 ring-blue-500/20 shadow-md bg-white'
                               : 'border-slate-200 bg-white hover:border-slate-300 hover:shadow-xs'
@@ -682,15 +636,23 @@ export function A4PosterStudio({
                             style={{ background: tpl.bgGradient }}
                           />
                           <div className="relative z-10">
-                            <span className="text-[9px] font-mono uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
-                              {tpl.category}
-                            </span>
+                            <div className="flex items-center gap-1">
+                              <span className="text-[9px] font-mono uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                {tpl.category}
+                              </span>
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200/60 truncate max-w-[100px]">
+                                {tpl.qrEyeStyle}
+                              </span>
+                            </div>
                             <div className="text-xs font-bold text-slate-900 mt-1 leading-snug line-clamp-1">
                               {tpl.name}
                             </div>
                             <p className="text-[10px] text-slate-500 line-clamp-2 mt-0.5 leading-tight">
                               {tpl.description}
                             </p>
+                          </div>
+                          <div className="relative z-10 text-[9px] text-slate-400 font-mono flex items-center justify-between">
+                            <span>{tpl.defaultTitle}</span>
                           </div>
                           {isSelected && (
                             <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-xs">
@@ -704,33 +666,125 @@ export function A4PosterStudio({
                 </div>
               )}
 
-              {/* TAB 2: QR CODE & LOGO SIZING / MOVEMENT */}
+              {/* TAB 2: QR CODE & EYES CUSTOMIZATION */}
               {activeTab === 'qr' && (
                 <div className="space-y-5">
                   
-                  {/* Large QR Code Size Slider */}
+                  {/* Hero QR Code Size Slider */}
                   <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
                     <div className="flex justify-between items-center">
-                      <label className="text-xs font-bold text-slate-800">QR Code Size</label>
+                      <label className="text-xs font-bold text-slate-800">QR Code Size (Dominant Hero)</label>
                       <span className="text-xs font-mono font-bold text-blue-600">{qrSize} px</span>
                     </div>
                     <input
                       type="range"
-                      min={800}
-                      max={1650}
+                      min={1400}
+                      max={2250}
                       step={25}
                       value={qrSize}
                       onChange={(e) => setQrSize(Number(e.target.value))}
                       className="w-full accent-blue-600 cursor-pointer"
                     />
                     <div className="flex justify-between text-[10px] text-slate-400">
-                      <span>Standard (800)</span>
-                      <span>Default Large (1360)</span>
-                      <span>Max Fill (1650)</span>
+                      <span>Standard (1400)</span>
+                      <span className="font-bold text-blue-600">Full Hero (2100)</span>
+                      <span>Max Fill (2250)</span>
                     </div>
                   </div>
 
-                  {/* QR Vertical Position Slider */}
+                  {/* QR Eye Style Selector (Featuring Diamond Star from user's upload!) */}
+                  <div className="space-y-2.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
+                      <span>QR Corner Eye Design</span>
+                      <span className="text-[10px] font-mono text-blue-600 font-bold uppercase">{qrEyeStyle}</span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { id: 'circle-star', label: '✦ Starburst Ring', desc: 'User Design (Image 1)' },
+                        { id: 'circle-dot', label: 'Circular Dot', desc: 'Thick ring & round center' },
+                        { id: 'rounded-star', label: '✦ Rounded Star', desc: 'Soft square with star' },
+                        { id: 'rounded-dot', label: 'Rounded Dot', desc: 'Smooth rounded eye' },
+                        { id: 'square-square', label: 'Classic Square', desc: 'Sharp architectural' },
+                        { id: 'double-ring', label: 'Double Ring', desc: 'Concentric circular rings' },
+                        { id: 'leaf-petal', label: 'Leaf Petals', desc: 'Curved botanical corners' },
+                        { id: 'shield', label: 'Heraldic Shield', desc: 'Royal crest shape' },
+                        { id: 'octagon', label: 'Luxury Octagon', desc: 'Diamond-cut 8-sided' },
+                        { id: 'heart', label: 'Romantic Heart', desc: 'Wedding & loving tribute' },
+                        { id: 'pillow-dot', label: 'Pillow Dot', desc: 'Extra rounded pillow' },
+                        { id: 'tech-corner', label: 'Tech Crosshairs', desc: 'Conference & summit' },
+                      ].map((eye) => (
+                        <button
+                          key={eye.id}
+                          onClick={() => setQrEyeStyle(eye.id as any)}
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                            qrEyeStyle === eye.id
+                              ? 'border-blue-600 bg-blue-50/70 shadow-xs ring-1 ring-blue-500'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-slate-900">{eye.label}</div>
+                          <div className="text-[10px] text-slate-500">{eye.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* QR Module Dots Style */}
+                  <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <label className="text-xs font-bold text-slate-800">QR Module Pattern</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { id: 'squares', label: 'Squares' },
+                        { id: 'rounded', label: 'Rounded' },
+                        { id: 'dots', label: 'Full Dots' },
+                        { id: 'classy', label: 'Classy' },
+                        { id: 'diamonds', label: 'Diamonds' },
+                      ].map((m) => (
+                        <button
+                          key={m.id}
+                          onClick={() => setQrDotStyle(m.id as any)}
+                          className={`py-2 px-2.5 rounded-xl text-xs font-semibold border text-center transition-all cursor-pointer ${
+                            qrDotStyle === m.id
+                              ? 'border-blue-600 bg-blue-600 text-white shadow-xs'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Colors: Main QR Color & Eye Accent Color */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                      <label className="text-xs font-bold text-slate-800">QR Code Color</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={customQrColor}
+                          onChange={(e) => setCustomQrColor(e.target.value)}
+                          className="w-8 h-8 rounded-lg cursor-pointer border border-slate-300 p-0"
+                        />
+                        <span className="text-xs font-mono font-bold text-slate-700 uppercase">{customQrColor}</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                      <label className="text-xs font-bold text-slate-800">Corner Eye Color</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={customEyeColor}
+                          onChange={(e) => setCustomEyeColor(e.target.value)}
+                          className="w-8 h-8 rounded-lg cursor-pointer border border-slate-300 p-0"
+                        />
+                        <span className="text-xs font-mono font-bold text-slate-700 uppercase">{customEyeColor}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* QR Vertical Offset Position */}
                   <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
                     <div className="flex justify-between items-center">
                       <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
@@ -741,252 +795,333 @@ export function A4PosterStudio({
                     </div>
                     <input
                       type="range"
-                      min={-250}
-                      max={250}
-                      step={15}
+                      min={-150}
+                      max={150}
+                      step={10}
                       value={qrCardOffsetY}
                       onChange={(e) => setQrCardOffsetY(Number(e.target.value))}
                       className="w-full accent-blue-600 cursor-pointer"
                     />
-                    <div className="flex justify-between text-[10px] text-slate-400">
-                      <span>Shift Up (-250)</span>
-                      <span>Centered (0)</span>
-                      <span>Shift Down (+250)</span>
-                    </div>
                   </div>
 
-                  {/* QR Center Logo Controls */}
+                  {/* Center Photo / Avatar in QR Code */}
                   <div className="space-y-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
-                    <label className="text-xs font-bold text-slate-800 block">
-                      QR Center Logo & Size
-                    </label>
-                    <div className="flex items-center gap-3">
-                      {centerLogoUrl ? (
-                        <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 p-1 shrink-0 overflow-hidden">
-                          <img src={centerLogoUrl} alt="Logo" className="w-full h-full object-contain" />
-                        </div>
-                      ) : (
-                        <div className="w-12 h-12 rounded-xl bg-slate-200 border border-slate-300 flex items-center justify-center text-slate-400 shrink-0 text-[10px] font-bold">
-                          None
-                        </div>
-                      )}
-
-                      <div className="flex-1 space-y-1">
-                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs">
-                          <Upload className="w-3.5 h-3.5 text-blue-600" />
-                          <span>Upload Custom Logo</span>
-                          <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
-                        </label>
-                        {centerLogoUrl && (
-                          <button
-                            onClick={() => setCenterLogoUrl(undefined)}
-                            className="block text-[11px] font-semibold text-red-600 hover:text-red-700 cursor-pointer"
-                          >
-                            Remove Logo
-                          </button>
-                        )}
-                      </div>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-800">Center Photo in QR Code</label>
+                      <button
+                        onClick={() => setShowPhotoInQR(!showPhotoInQR)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                          showPhotoInQR ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {showPhotoInQR ? 'Enabled' : 'Disabled'}
+                      </button>
                     </div>
 
-                    {centerLogoUrl && (
-                      <div className="space-y-1 pt-2">
-                        <div className="flex justify-between text-[11px] font-semibold text-slate-700">
-                          <span>Logo Scale</span>
-                          <span className="font-mono">{Math.round(qrLogoSize * 100)}%</span>
+                    {showPhotoInQR && (
+                      <div className="space-y-3 pt-2 border-t border-slate-200">
+                        <div className="flex items-center gap-3">
+                          <label className="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-blue-400 bg-blue-50 text-blue-700 text-xs font-bold hover:bg-blue-100 transition-colors cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Upload Avatar / Photo</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={handlePhotoUpload}
+                              className="hidden"
+                            />
+                          </label>
+
+                          {(photoUrl || centerLogoUrl) && (
+                            <button
+                              onClick={() => {
+                                setPhotoUrl(null);
+                                setCenterLogoUrl(null);
+                              }}
+                              className="p-2.5 rounded-xl border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition-colors cursor-pointer"
+                              title="Remove center image"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
-                        <input
-                          type="range"
-                          min={0.2}
-                          max={0.5}
-                          step={0.02}
-                          value={qrLogoSize}
-                          onChange={(e) => setQrLogoSize(Number(e.target.value))}
-                          className="w-full accent-blue-600 cursor-pointer"
-                        />
+
+                        {/* Center shape */}
+                        <div className="flex gap-2">
+                          {[
+                            { id: 'rounded', label: 'Rounded Square' },
+                            { id: 'circle', label: 'Circle' },
+                            { id: 'diamond', label: 'Diamond' },
+                          ].map((shape) => (
+                            <button
+                              key={shape.id}
+                              onClick={() => setCenterPhotoShape(shape.id as any)}
+                              className={`flex-1 py-1.5 rounded-lg text-xs font-medium border text-center transition-all cursor-pointer ${
+                                centerPhotoShape === shape.id
+                                  ? 'border-blue-600 bg-white text-blue-600 font-bold shadow-2xs'
+                                  : 'border-slate-200 bg-slate-100 text-slate-600'
+                              }`}
+                            >
+                              {shape.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* Center image size slider */}
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="font-semibold text-slate-600">Center Photo Size</span>
+                            <span className="font-mono text-slate-800">{Math.round(qrLogoSize * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.18}
+                            max={0.30}
+                            step={0.01}
+                            value={qrLogoSize}
+                            onChange={(e) => setQrLogoSize(Number(e.target.value))}
+                            className="w-full accent-blue-600 cursor-pointer"
+                          />
+                        </div>
                       </div>
                     )}
                   </div>
 
-                  {/* QR Foreground Color */}
-                  <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div>
-                      <span className="text-xs font-bold text-slate-800 block">QR Color</span>
-                      <span className="text-[11px] text-slate-500">Pick matching brand color</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        value={customQrColor}
-                        onChange={(e) => setCustomQrColor(e.target.value)}
-                        className="w-9 h-9 rounded-xl border border-slate-300 cursor-pointer p-0"
-                      />
-                      <span className="text-xs font-mono font-bold text-slate-700 uppercase">
-                        {customQrColor}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Pattern Style */}
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-slate-800 block">Pattern Style</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(['extra-rounded', 'rounded', 'dots', 'classy', 'square'] as const).map((style) => (
-                        <button
-                          key={style}
-                          onClick={() => setQrDotsType(style)}
-                          className={`py-2 px-2 text-xs font-semibold rounded-xl border text-center transition-colors capitalize cursor-pointer ${
-                            qrDotsType === style
-                              ? 'bg-blue-50 border-blue-600 text-blue-700 font-bold'
-                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          {style.replace('-', ' ')}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
               )}
 
-              {/* TAB 3: TEXT & TYPOGRAPHY SIZING */}
+              {/* TAB 3: TYPOGRAPHY, TEXTS & WARNING NOTICE */}
               {activeTab === 'typography' && (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   
-                  {/* Title Font Size Slider */}
+                  {/* Top Header Prompt (e.g. SCAN ME FOR EULOGY) */}
                   <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
-                    <div className="flex justify-between items-center">
-                      <label className="text-xs font-bold text-slate-800">Main Title Size</label>
-                      <span className="text-xs font-mono font-bold text-blue-600">{titleFontSize} px</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={48}
-                      max={110}
-                      step={2}
-                      value={titleFontSize}
-                      onChange={(e) => setTitleFontSize(Number(e.target.value))}
-                      className="w-full accent-blue-600 cursor-pointer"
-                    />
-                  </div>
-
-                  {/* Top Badge Banner */}
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between items-center">
-                      <label className="text-xs font-bold text-slate-800">Top Badge Banner</label>
-                      <button
-                        onClick={() => setShowBadge(!showBadge)}
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full cursor-pointer ${
-                          showBadge ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'
-                        }`}
-                      >
-                        {showBadge ? 'Visible' : 'Hidden'}
-                      </button>
-                    </div>
-                    {showBadge && (
-                      <input
-                        type="text"
-                        value={badgeText}
-                        onChange={(e) => setBadgeText(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                        placeholder="e.g. IN LOVING MEMORY, OFFICIAL PUBLICATION"
-                      />
-                    )}
-                  </div>
-
-                  {/* Main Header Title */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-800 block">Header Title</label>
+                    <label className="text-xs font-bold text-slate-800">Top Header Prompt</label>
                     <input
                       type="text"
                       value={customTitle}
                       onChange={(e) => setCustomTitle(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                      placeholder="e.g. In Loving Memory, Annual Report 2026"
+                      placeholder="e.g. SCAN ME FOR EULOGY"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
+                    <div className="space-y-1 pt-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-500">Header Size</span>
+                        <span className="font-mono font-bold text-slate-700">{titleFontSize} px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={80}
+                        max={140}
+                        step={2}
+                        value={titleFontSize}
+                        onChange={(e) => setTitleFontSize(Number(e.target.value))}
+                        className="w-full accent-blue-600 cursor-pointer"
+                      />
+                    </div>
                   </div>
 
-                  {/* Person Name */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-800 block">
-                      Person Name / Couple / Author
+                  {/* Font Family Selector (Including user's bold slab & decorative styles) */}
+                  <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <label className="text-xs font-bold text-slate-800">Typography Font Family</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { id: 'tribal-ornate', label: '✦ Tribal Patterned', desc: 'Fredericka (User Design)' },
+                        { id: 'western-slab', label: 'Western Ornate Slab', desc: 'Rye distinctive display' },
+                        { id: 'cinzel-ornate', label: 'Royal Roman Ornate', desc: 'Cinzel Decorative' },
+                        { id: 'abril-fatface', label: 'Luxury Editorial Serif', desc: 'Abril Fatface high-contrast' },
+                        { id: 'alfa-slab', label: 'Ultra-Bold Heavy Slab', desc: 'Alfa Slab One maximum impact' },
+                        { id: 'serif-slab', label: 'Classic Slab Serif', desc: 'Roboto Slab (Name Banner)' },
+                        { id: 'serif-display', label: 'Roman Display', desc: 'Cinzel & Playfair Display' },
+                        { id: 'garamond', label: 'Cathedral Serif', desc: 'Cormorant Garamond' },
+                        { id: 'sans-black', label: 'Heavy Modern Sans', desc: 'Montserrat Black' },
+                        { id: 'sans-clean', label: 'Swiss Minimal Clean', desc: 'Inter Modern Sans' },
+                        { id: 'mono', label: 'Technical Monospace', desc: 'Consolas / SF Mono' },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          onClick={() => setFontFamily(f.id as any)}
+                          className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                            fontFamily === f.id
+                              ? 'border-blue-600 bg-blue-50/70 shadow-xs ring-1 ring-blue-500'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="text-xs font-bold text-slate-900">{f.label}</div>
+                          <div className="text-[10px] text-slate-500">{f.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Person / Subject Name Banner */}
+                  <div className="space-y-2.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Name Banner Pill Text</span>
                     </label>
                     <input
                       type="text"
                       value={personName}
                       onChange={(e) => setPersonName(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                      placeholder="e.g. Elder Margaret W. Kamau"
+                      placeholder="e.g. JOHN NJENGA KOMU"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                     />
+
+                    {/* Name Pill Colors */}
+                    <div className="grid grid-cols-3 gap-2 pt-1">
+                      <div>
+                        <label className="text-[10px] font-semibold text-slate-500">Pill Background</label>
+                        <input
+                          type="color"
+                          value={bannerBg}
+                          onChange={(e) => setBannerBg(e.target.value)}
+                          className="w-full h-8 rounded-lg cursor-pointer border border-slate-300 p-0 block mt-1"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-semibold text-slate-500">Pill Border</label>
+                        <input
+                          type="color"
+                          value={bannerBorder}
+                          onChange={(e) => setBannerBorder(e.target.value)}
+                          className="w-full h-8 rounded-lg cursor-pointer border border-slate-300 p-0 block mt-1"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-semibold text-slate-500">Text Color</label>
+                        <input
+                          type="color"
+                          value={bannerTextColor}
+                          onChange={(e) => setBannerTextColor(e.target.value)}
+                          className="w-full h-8 rounded-lg cursor-pointer border border-slate-300 p-0 block mt-1"
+                        />
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Subtitle */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-800 block">Subtitle</label>
-                    <textarea
-                      rows={2}
-                      value={customSubtitle}
-                      onChange={(e) => setCustomSubtitle(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
-                    />
-                  </div>
-
-                  {/* Memorial Dates */}
-                  <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-3">
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs font-bold text-amber-950">Memorial Dates</span>
+                  {/* Sunrise & Sunset / Event Dates */}
+                  <div className="space-y-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Dates / Metadata</span>
+                      </label>
                       <button
                         onClick={() => setShowSunriseSunset(!showSunriseSunset)}
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full cursor-pointer ${
-                          showSunriseSunset ? 'bg-amber-200 text-amber-900' : 'bg-slate-200 text-slate-600'
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          showSunriseSunset ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-600'
                         }`}
                       >
-                        {showSunriseSunset ? 'Visible' : 'Hidden'}
+                        {showSunriseSunset ? 'Show' : 'Hide'}
                       </button>
                     </div>
 
                     {showSunriseSunset && (
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="text-[11px] font-semibold text-amber-900 block mb-1">
-                            Sunrise (Birth)
-                          </label>
-                          <input
-                            type="text"
-                            value={sunriseDate}
-                            onChange={(e) => setSunriseDate(e.target.value)}
-                            className="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-medium text-amber-950 focus:outline-none"
-                            placeholder="12 Jan 1954"
-                          />
+                      <div className="space-y-2 pt-1">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500">Sunrise / Date</label>
+                            <input
+                              type="text"
+                              value={sunriseDate}
+                              onChange={(e) => setSunriseDate(e.target.value)}
+                              placeholder="e.g. 1958"
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500">Sunset / Date</label>
+                            <input
+                              type="text"
+                              value={sunsetDate}
+                              onChange={(e) => setSunsetDate(e.target.value)}
+                              placeholder="e.g. 16/06/2026"
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none"
+                            />
+                          </div>
                         </div>
-                        <div>
-                          <label className="text-[11px] font-semibold text-amber-900 block mb-1">
-                            Sunset (Resting)
-                          </label>
-                          <input
-                            type="text"
-                            value={sunsetDate}
-                            onChange={(e) => setSunsetDate(e.target.value)}
-                            className="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg text-xs font-medium text-amber-950 focus:outline-none"
-                            placeholder="08 Nov 2026"
-                          />
+
+                        {/* Format: 2-Lines vs 1-Line */}
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            onClick={() => setDateFormat('two-lines')}
+                            className={`flex-1 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
+                              dateFormat === 'two-lines'
+                                ? 'bg-blue-50 text-blue-700 border-blue-400'
+                                : 'bg-white text-slate-600 border-slate-200'
+                            }`}
+                          >
+                            Two Lines (User's style)
+                          </button>
+                          <button
+                            onClick={() => setDateFormat('single-line')}
+                            className={`flex-1 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
+                              dateFormat === 'single-line'
+                                ? 'bg-blue-50 text-blue-700 border-blue-400'
+                                : 'bg-white text-slate-600 border-slate-200'
+                            }`}
+                          >
+                            Single Line
+                          </button>
                         </div>
                       </div>
                     )}
                   </div>
 
-                  {/* Bottom Note */}
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between items-center">
-                      <label className="text-xs font-bold text-slate-800">
-                        Bottom Scripture / Venue / Quote
+                  {/* Red Internet Connection Notice */}
+                  <div className="space-y-2.5 p-3.5 rounded-2xl bg-red-50/70 border border-red-200">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-red-900 flex items-center gap-1.5">
+                        <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
+                        <span>Prominent Scan Notice (Bold Red)</span>
                       </label>
                       <button
-                        onClick={() => setShowBottomNote(!showBottomNote)}
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full cursor-pointer ${
-                          showBottomNote ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'
+                        onClick={() => setShowNotice(!showNotice)}
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          showNotice ? 'bg-red-600 text-white' : 'bg-slate-200 text-slate-600'
                         }`}
                       >
-                        {showBottomNote ? 'Visible' : 'Hidden'}
+                        {showNotice ? 'Active' : 'Hidden'}
+                      </button>
+                    </div>
+
+                    {showNotice && (
+                      <div className="space-y-2 pt-1">
+                        <input
+                          type="text"
+                          value={noticeText}
+                          onChange={(e) => setNoticeText(e.target.value)}
+                          placeholder="INTERNET CONNECTION REQUIRED!!"
+                          className="w-full px-3 py-2 bg-white border border-red-300 rounded-xl text-xs font-bold text-red-700 focus:outline-none"
+                        />
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] text-red-700 font-medium">Notice Color:</span>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="color"
+                              value={noticeColor}
+                              onChange={(e) => setNoticeColor(e.target.value)}
+                              className="w-7 h-7 rounded-lg cursor-pointer border border-red-300 p-0"
+                            />
+                            <span className="text-xs font-mono font-bold text-red-700 uppercase">{noticeColor}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Scripture / Quote Note */}
+                  <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-slate-800">Scripture / Bottom Quote</label>
+                      <button
+                        onClick={() => setShowBottomNote(!showBottomNote)}
+                        className={`px-2 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          showBottomNote ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {showBottomNote ? 'Show' : 'Hide'}
                       </button>
                     </div>
                     {showBottomNote && (
@@ -994,131 +1129,101 @@ export function A4PosterStudio({
                         rows={2}
                         value={bottomNote}
                         onChange={(e) => setBottomNote(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
+                        placeholder="e.g. “I have fought the good fight...”"
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none"
                       />
+                    )}
+                  </div>
+
+                </div>
+              )}
+
+              {/* TAB 4: PHOTO & MEDIA */}
+              {activeTab === 'photo' && (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                    <h3 className="text-xs font-bold text-slate-800">Portrait Photo of Subject</h3>
+                    <p className="text-[11px] text-slate-500">
+                      Upload a photo of the deceased, wedding couple, or business logo. In the redesigned templates, the photo is automatically embedded right inside the center of the giant QR code with high contrast, exactly as shown in your uploaded design!
+                    </p>
+
+                    <label className="flex flex-col items-center justify-center p-6 rounded-2xl border-2 border-dashed border-blue-400 bg-blue-50/60 hover:bg-blue-50 cursor-pointer transition-colors text-center">
+                      <Upload className="w-8 h-8 text-blue-600 mb-2" />
+                      <span className="text-xs font-bold text-blue-900">Choose Subject Photo (JPG/PNG)</span>
+                      <span className="text-[10px] text-blue-600 mt-1">High resolution portrait recommended</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handlePhotoUpload}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {photoUrl && (
+                      <div className="flex items-center justify-between p-3 rounded-xl bg-white border border-slate-200">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={photoUrl}
+                            alt="Uploaded portrait"
+                            className="w-12 h-12 rounded-xl object-cover border border-slate-200"
+                          />
+                          <div>
+                            <div className="text-xs font-bold text-slate-800">Photo Loaded</div>
+                            <div className="text-[10px] text-emerald-600 font-bold">Embedded in QR Center</div>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => setPhotoUrl(null)}
+                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
               )}
 
-              {/* TAB 4: PHOTO SIZING & SHAPING */}
-              {activeTab === 'photo' && (
-                <div className="space-y-4">
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <h4 className="text-xs font-bold text-slate-900">Portrait Photo</h4>
-                      <p className="text-[11px] text-slate-500">For eulogies, weddings, or authors.</p>
-                    </div>
-                    <button
-                      onClick={() => setShowPhoto(!showPhoto)}
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full cursor-pointer ${
-                        showPhoto ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {showPhoto ? 'Visible' : 'Hidden'}
-                    </button>
-                  </div>
-
-                  {showPhoto && (
-                    <>
-                      <div className="flex items-center gap-3 p-3.5 rounded-2xl border border-slate-200 bg-slate-50">
-                        {photoUrl ? (
-                          <div className="w-14 h-14 rounded-xl overflow-hidden border border-slate-300 shrink-0">
-                            <img src={photoUrl} alt="Portrait" className="w-full h-full object-cover" />
-                          </div>
-                        ) : (
-                          <div className="w-14 h-14 rounded-xl bg-slate-200 border border-dashed border-slate-300 flex items-center justify-center text-slate-400 shrink-0">
-                            <ImageIcon className="w-5 h-5" />
-                          </div>
-                        )}
-
-                        <div className="flex-1 space-y-1.5">
-                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs">
-                            <Upload className="w-3.5 h-3.5 text-blue-600" />
-                            <span>{photoUrl ? 'Replace Photo' : 'Upload Portrait'}</span>
-                            <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
-                          </label>
-                          {photoUrl && (
-                            <button
-                              onClick={() => setPhotoUrl(null)}
-                              className="block text-[11px] font-semibold text-red-600 hover:text-red-700 cursor-pointer"
-                            >
-                              Remove Photo
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Photo Shape */}
-                      <div className="space-y-2">
-                        <label className="text-xs font-bold text-slate-800 block">Frame Shape</label>
-                        <div className="grid grid-cols-3 gap-2">
-                          {[
-                            { id: 'arch', label: 'Church Arch' },
-                            { id: 'circle', label: 'Circle' },
-                            { id: 'rounded', label: 'Rounded' },
-                          ].map((shape) => (
-                            <button
-                              key={shape.id}
-                              onClick={() => setPhotoShape(shape.id as any)}
-                              className={`py-2 px-2 text-xs font-semibold rounded-xl border text-center transition-colors cursor-pointer ${
-                                photoShape === shape.id
-                                  ? 'bg-blue-50 border-blue-600 text-blue-700 font-bold'
-                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                              }`}
-                            >
-                              {shape.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Photo Size Slider */}
-                      <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
-                        <div className="flex justify-between items-center">
-                          <label className="text-xs font-bold text-slate-800">Photo Size</label>
-                          <span className="text-xs font-mono font-bold text-blue-600">{photoSize} px</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={240}
-                          max={650}
-                          step={20}
-                          value={photoSize}
-                          onChange={(e) => setPhotoSize(Number(e.target.value))}
-                          className="w-full accent-blue-600 cursor-pointer"
-                        />
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 5: BACKGROUND & CUSTOM UPLOAD WITH TRANSPARENCY SLIDER */}
+              {/* TAB 5: FRAME & BACKGROUND */}
               {activeTab === 'background' && (
                 <div className="space-y-4">
-                  <div>
-                    <h4 className="text-xs font-bold text-slate-900 mb-1">Custom Background & Transparency</h4>
-                    <p className="text-xs text-slate-500">
-                      Upload your own background image and adjust transparency to blend smoothly with the template gradient.
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                    <h3 className="text-xs font-bold text-slate-800">Outer Card Border & Background</h3>
+                    <p className="text-[11px] text-slate-500">
+                      The outer framed border gives your standee an official, structured print look matching your design.
                     </p>
-                  </div>
 
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-3">
-                    {customBgUrl ? (
-                      <div className="space-y-3">
-                        <div className="h-28 rounded-xl overflow-hidden border border-slate-300 relative">
-                          <img src={customBgUrl} alt="Custom Background" className="w-full h-full object-cover" />
-                          <div className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/60 text-white text-[10px] font-mono">
-                            {Math.round(customBgOpacity * 100)}% Opacity
-                          </div>
-                        </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 block mb-1">Outer Border Color</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={selectedTemplate.cardBorder}
+                          onChange={(e) => {
+                            setSelectedTemplate((prev) => ({ ...prev, cardBorder: e.target.value }));
+                          }}
+                          className="w-8 h-8 rounded-lg cursor-pointer border border-slate-300 p-0"
+                        />
+                        <span className="text-xs font-mono font-bold text-slate-700 uppercase">
+                          {selectedTemplate.cardBorder}
+                        </span>
+                      </div>
+                    </div>
 
-                        {/* Transparency Slider */}
-                        <div className="space-y-1.5 p-3 rounded-xl bg-white border border-slate-200">
-                          <div className="flex justify-between text-xs font-bold text-slate-800">
-                            <span>Background Transparency</span>
-                            <span className="font-mono text-blue-600">{Math.round(customBgOpacity * 100)}%</span>
+                    <div className="pt-2 border-t border-slate-200">
+                      <label className="text-xs font-bold text-slate-700 block mb-1">Custom Background Watermark Image</label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleCustomBgUpload}
+                        className="text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+                      />
+
+                      {customBgUrl && (
+                        <div className="mt-3 space-y-1">
+                          <div className="flex justify-between text-[11px]">
+                            <span className="text-slate-600">Background Opacity</span>
+                            <span className="font-mono text-slate-800">{Math.round(customBgOpacity * 100)}%</span>
                           </div>
                           <input
                             type="range"
@@ -1129,100 +1234,27 @@ export function A4PosterStudio({
                             onChange={(e) => setCustomBgOpacity(Number(e.target.value))}
                             className="w-full accent-blue-600 cursor-pointer"
                           />
-                          <div className="flex justify-between text-[10px] text-slate-400">
-                            <span>Subtle Blend (10%)</span>
-                            <span>Balanced (60%)</span>
-                            <span>Solid (100%)</span>
-                          </div>
                         </div>
-
-                        <button
-                          onClick={() => setCustomBgUrl(null)}
-                          className="text-xs font-semibold text-red-600 hover:text-red-700 cursor-pointer"
-                        >
-                          Clear Custom Background (Use Preset)
-                        </button>
-                      </div>
-                    ) : (
-                      <label className="border-2 border-dashed border-slate-300 hover:border-blue-400 rounded-2xl p-6 flex flex-col items-center justify-center cursor-pointer transition-colors bg-white group">
-                        <Upload className="w-7 h-7 text-slate-400 group-hover:text-blue-600 mb-2 transition-colors" />
-                        <span className="text-xs font-semibold text-slate-700 group-hover:text-blue-700">
-                          Click to upload custom A4 flyer graphic
-                        </span>
-                        <span className="text-[10px] text-slate-400 mt-0.5">PNG, JPG, or WebP</span>
-                        <input type="file" accept="image/*" onChange={handleCustomBgUpload} className="hidden" />
-                      </label>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* TAB 6: HOSTING & PRO WHITELABEL POLICY */}
+              {/* TAB 6: ARCHIVAL POLICY */}
               {activeTab === 'hosting' && (
                 <div className="space-y-4">
-                  <div className="p-4 rounded-2xl bg-blue-50/80 border border-blue-200/80 space-y-2">
-                    <div className="flex items-center gap-2 text-blue-900 font-bold text-xs">
-                      <Info className="w-4 h-4 text-blue-600 shrink-0" />
-                      <span>Cloud Hosting & Archival Policy</span>
-                    </div>
-                    <p className="text-xs text-blue-800/90 leading-relaxed">
-                      All digital flipbooks are deployed with an active cloud hosting lifecycle. When a document expires, our automated system transitions it to archival storage.
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                    <h3 className="text-xs font-bold text-slate-800">Verified Publication Notice</h3>
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      All generated A4 standees display the official Whizpoint verification line at the base to authenticate the publication link and provide technical hosting details for attendees.
                     </p>
-                  </div>
 
-                  {/* Locked for Non-Pro Users */}
-                  <div className="flex items-center justify-between p-3.5 rounded-2xl border border-slate-200 bg-white">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-slate-800">
-                          Include Archival Notice on Printout
-                        </span>
-                        {!isProUser && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800">
-                            <Lock className="w-2.5 h-2.5" />
-                            <span>Pro Only</span>
-                          </span>
-                        )}
+                    <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-1.5 text-xs text-slate-700">
+                      <div className="font-bold text-blue-700">Publication URL:</div>
+                      <div className="font-mono text-slate-800 bg-slate-100 p-2 rounded-lg break-all">
+                        {url}
                       </div>
-                      <span className="text-[11px] text-slate-500 block mt-0.5">
-                        {isProUser
-                          ? 'Toggle Whizpoint verification notice on printout.'
-                          : 'Mandatory on standard plan. Upgrade to Whizpoint Pro to whitelabel.'}
-                      </span>
-                    </div>
-
-                    <input
-                      type="checkbox"
-                      checked={isProUser ? showHostingNotice : true}
-                      disabled={!isProUser}
-                      onChange={(e) => setShowHostingNotice(e.target.checked)}
-                      className={`w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500 ${
-                        !isProUser ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
-                      }`}
-                    />
-                  </div>
-
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
-                    <h5 className="text-xs font-bold text-slate-900">
-                      Reserve Permanent Hosting & Custom Domains:
-                    </h5>
-                    <div className="space-y-1.5 text-xs">
-                      <a
-                        href="https://wa.me/254754783683"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex items-center gap-2 text-emerald-700 font-semibold hover:underline"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5" />
-                        <span>WhatsApp: +254 754 783 683</span>
-                      </a>
-                      <a
-                        href="tel:+254718311345"
-                        className="flex items-center gap-2 text-blue-700 font-semibold hover:underline"
-                      >
-                        <Phone className="w-3.5 h-3.5" />
-                        <span>Phone: +254 718 311 345</span>
-                      </a>
                     </div>
                   </div>
                 </div>
@@ -1230,11 +1262,11 @@ export function A4PosterStudio({
 
             </div>
 
-            {/* Bottom Actions inside Drawer */}
-            <div className="p-4 bg-white border-t border-slate-200 flex items-center gap-2 shrink-0">
+            {/* Drawer Footer Actions */}
+            <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3 shrink-0">
               <button
                 onClick={() => setIsEditMode(false)}
-                className="flex-1 py-2.5 px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors text-center cursor-pointer"
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-white transition-colors cursor-pointer"
               >
                 Done Editing
               </button>
@@ -1242,19 +1274,16 @@ export function A4PosterStudio({
               <button
                 onClick={handleDownloadPDF}
                 disabled={isExportingPDF}
-                className="flex-[2] py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
               >
-                <Download className="w-4 h-4" />
-                <span>{isExportingPDF ? 'Generating...' : 'Download A4 PDF'}</span>
+                <Download className="w-3.5 h-3.5" />
+                <span>{isExportingPDF ? 'Rendering PDF...' : 'Download A4 PDF'}</span>
               </button>
             </div>
           </aside>
         )}
 
       </div>
-
     </div>
   );
-
-  return createPortal(modalContent, document.body);
 }

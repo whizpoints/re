@@ -60,6 +60,14 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Abril+Fatface&family=Alfa+Slab+One&family=Cinzel+Decorative:wght@700;900&family=Cinzel:wght@700;900&family=Cormorant+Garamond:ital,wght@0,700;1,700&family=Fredericka+the+Great&family=Montserrat:wght@800;900&family=Playfair+Display:ital,wght@0,700;0,900;1,700&family=Roboto+Slab:wght@700;900&family=Rye&display=swap"
+          rel="stylesheet"
+        />
+      </head>
       <body className={`${inter.className} bg-white text-slate-900 antialiased`}>
         <Toaster position="bottom-right" toastOptions={{ duration: 4000, style: { background: '#333', color: '#fff', borderRadius: '8px' } }} />
         {children}
